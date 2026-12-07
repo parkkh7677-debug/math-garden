@@ -1,0 +1,19 @@
+# 로컬 데이터베이스
+scores.sqlite3
+
+# Python 임시 파일
+__pycache__/
+*.pyc
+
+# 환경변수
+.env
+
+# 가상환경
+.venv/
+venv/
+
+# Node.js
+node_modules/
+
+# 빌드 결과
+dist/
