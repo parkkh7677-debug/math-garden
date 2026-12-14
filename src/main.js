@@ -79,12 +79,13 @@ function applySession(session){
   const accountState={userId,name:null,history:[],historyStatus:userId?'loading':'idle'};
   state=accountState;
   if(signedOut){
-    quiz=null;
-    result=null;
-    go('home');
+    // 로그아웃 이전의 풀이를 뒤로가기로 다시 열지 않는다.
+    historyGeneration=String(Date.now());
+    try{sessionStorage.setItem('gardenGeneration',historyGeneration);}catch{}
+    go('home',true);
     return;
   }
-  if(view==='login'||view==='register')go('home');
+  if(view==='login'||view==='register')go('home',true);
   else render();
 
   // Supabase 요청은 인증 이벤트 콜백이 반환된 뒤 시작한다.
@@ -131,7 +132,44 @@ async function submitQuiz(activeQuiz){
 }
 const percent=(correct,total)=>Math.round(100*correct/total);
 const date=value=>new Intl.DateTimeFormat('ko-KR',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Seoul'}).format(new Date(value));
-function go(next){view=next;say('');render();window.scrollTo(0,0);}
+let historyGeneration='initial';
+try{historyGeneration=sessionStorage.getItem('gardenGeneration')||'initial';}catch{}
+
+function saveScreen(replace){
+  const entry={generation:historyGeneration,view,quiz,result};
+  if(replace)history.replaceState(entry,'');
+  else history.pushState(entry,'');
+}
+
+function showScreen(){
+  say('');
+  render();
+  window.scrollTo(0,0);
+}
+
+function go(next,replace=next===view){
+  view=next;
+  if(view!=='quiz'&&view!=='result')quiz=null;
+  if(view!=='result')result=null;
+  saveScreen(replace);
+  showScreen();
+}
+
+function restoreScreen(entry){
+  if(entry?.generation!==historyGeneration)return go('home',true);
+  const {view:next,quiz:attempt,result:completed}=entry;
+  if(next==='quiz'||next==='result'){
+    if(!attempt?.questions?.[attempt.index]||!Array.isArray(attempt.answers))return go('home',true);
+    if(next==='result'&&(!completed?.record||!Array.isArray(completed.review)))return go('home',true);
+  }else if(next!=='home'&&!(supabaseClient&&!state.userId&&['login','register'].includes(next))){
+    return go('home',true);
+  }
+  // 복원할 때는 제출이나 채점을 다시 실행하지 않는다.
+  view=next;
+  quiz=attempt;
+  result=completed;
+  showScreen();
+}
 function renderAccount(){
   if(!supabaseClient){
     account.innerHTML='<button class="light" disabled>로그인</button>';
@@ -195,7 +233,14 @@ document.addEventListener('click',event=>{
     if(supabaseClient)go(action);
     return;
   }
-  if(action==='answer'){quiz.answers[quiz.index]=Number(index);say('');render();screen.querySelector('[aria-pressed="true"]').focus();return;}
+  if(action==='answer'){
+    quiz.answers[quiz.index]=Number(index);
+    saveScreen(true);
+    say('');
+    render();
+    screen.querySelector('[aria-pressed="true"]').focus();
+    return;
+  }
   if(action==='previous'){quiz.index--;return go('quiz');}
   if(action==='next'||action==='finish'){
     if(!Number.isInteger(quiz.answers[quiz.index]))return say('답을 하나 골라 주세요.');
@@ -209,6 +254,7 @@ document.addEventListener('click',event=>{
       console.error('문제 데이터 조회',error);
       throw new Error('문제를 불러오지 못했어요. 다시 시도해 주세요.');
     }
+    if(view!=='home')return;
     quiz=createQuiz(subject,questions[subject]);
     go('quiz');
   });
@@ -251,7 +297,8 @@ document.addEventListener('submit',event=>{
     applySession(data.session);
   });
 });
-render();
+window.addEventListener('popstate',event=>restoreScreen(event.state));
+restoreScreen(history.state);
 if(supabaseClient){
   supabaseClient.auth.onAuthStateChange((event,session)=>{
     if(['INITIAL_SESSION','SIGNED_IN','SIGNED_OUT'].includes(event))applySession(session);
